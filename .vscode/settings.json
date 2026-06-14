@@ -1,11 +1,12 @@
 {
     "python.analysis.autoImportCompletions": true,
     "github.copilot.enable": {
-        "*": false,
+        "*": true,
         "plaintext": false,
         "markdown": false,
         "scminput": false,
         "python": false,
-        "Python": true
+        "Python": true,
+        "ignore": true
     }
 }

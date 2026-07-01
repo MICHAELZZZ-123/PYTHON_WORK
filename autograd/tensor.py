@@ -1,5 +1,7 @@
-from math import log
+from math import log,sin,cos,tanh
 from typing import List
+
+from typeguard import value
 
 def topological_sort(root: 'Tensor') -> List['Tensor']:
     """返回从叶子到根（依赖先于使用者）的拓扑排序列表"""
@@ -90,3 +92,24 @@ class Tensor:
         return self*(other**(-1))
     def __rtruediv__(self, other):
         return self**(-1)*other
+    def ReLU(self):
+        v=self.value
+        ans=Tensor(v if v>0 else 0,(self,))
+        def __compute_grad():
+            self.grad+=ans.grad*(1 if v>0 else 0)
+        ans.compute_parent_grad=__compute_grad
+        return ans
+    def sin(self):
+        v=self.value
+        ans=Tensor(sin(v),(self,))
+        def __compute_grad():
+            self.grad+=ans.grad*cos(v)
+        ans.compute_parent_grad=__compute_grad
+        return ans
+    def tanh(self):
+        v=self.value
+        ans=Tensor(tanh(v),(self,))
+        def __compute_grad():
+            self.grad+=ans.grad*(1-tanh(v)**2)
+        ans.compute_parent_grad=__compute_grad
+        return ans

@@ -8,5 +8,6 @@
         "python": false,
         "Python": true,
         "ignore": true
-    }
+    },
+    "python-envs.defaultEnvManager": "ms-python.python:system"
 }

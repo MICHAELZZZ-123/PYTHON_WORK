@@ -14,14 +14,31 @@ class AddNoise:
     def __call__(self,img):
         return img+torch.randn_like(img)*self.scale  # add independent Gaussian noise per pixel
 
-# ---- data augmentation pipeline (applied to every training batch) ----
-augment=T.Compose([
-    AddNoise(0.08),                                    # 1. mild Gaussian noise (custom, applied first)
-    T.RandomAffine(degrees=360,translate=(0.1,0.1)),    # 2. ±360° rotation, ±10% translation
-    T.RandomPerspective(distortion_scale=0.2,p=0.3),   # 3. 30% chance mild perspective warp
-    T.RandomInvert(p=0.5),                             # 4. 50% chance invert colors (MNIST is white-on-black, real ink is black-on-white)
-    T.ElasticTransform(alpha=25.0,sigma=3.0),          # 5. elastic deformation (simulates handwriting variation)
-])
+# ---- progressive data augmentation ----
+# Each value is the maximum reached at the end of the augmentation ramp.
+MAX_NOISE=0.03
+MAX_ROTATION=12.0
+MAX_TRANSLATION=0.08
+MAX_PERSPECTIVE_DISTORTION=0.1
+MAX_PERSPECTIVE_PROBABILITY=0.15
+MAX_INVERT_PROBABILITY=0.1
+MAX_ELASTIC_ALPHA=8.0
+
+def build_augment(strength):
+    """Build an augmentation pipeline scaled from 0.0 (clean) to 1.0 (maximum)."""
+    return T.Compose([
+        AddNoise(MAX_NOISE*strength),
+        T.RandomAffine(
+            degrees=MAX_ROTATION*strength,
+            translate=(MAX_TRANSLATION*strength,MAX_TRANSLATION*strength),
+        ),
+        T.RandomPerspective(
+            distortion_scale=MAX_PERSPECTIVE_DISTORTION*strength,
+            p=MAX_PERSPECTIVE_PROBABILITY*strength,
+        ),
+        T.RandomInvert(p=MAX_INVERT_PROBABILITY*strength),
+        T.ElasticTransform(alpha=MAX_ELASTIC_ALPHA*strength,sigma=4.0),
+    ])
 
 # ---- dataset ----
 ds=Minist(64)
@@ -53,6 +70,8 @@ f_loss=torch.nn.CrossEntropyLoss()
 
 # ---- training config ----
 EPOCHS=30
+NO_AUGMENT_EPOCHS=3
+AUGMENT_RAMP_EPOCHS=10
 LR=0.001
 # Adam: adaptive per-parameter learning rates + momentum + RMS scaling
 # weight_decay=1e-4: L2 regularization, prevents weight blow-up
@@ -62,19 +81,29 @@ optimizer=torch.optim.Adam(paremeters,lr=LR,weight_decay=1e-4)
 i=0                   # global step counter (across all epochs)
 losses=[]             # per-batch loss history (for the final loss plot)
 for epoch in range(EPOCHS):
+    if epoch<NO_AUGMENT_EPOCHS:
+        augmentation_strength=0.0
+        augment=None
+        training_phase="clean"
+    else:
+        ramp_epoch=epoch-NO_AUGMENT_EPOCHS+1
+        augmentation_strength=min(1.0,ramp_epoch/AUGMENT_RAMP_EPOCHS)
+        augment=build_augment(augmentation_strength)
+        training_phase=f"augmentation {augmentation_strength:.0%}"
     # progress bar: one per epoch, shows batch progress with running avg/std loss
     total_batches=(len(ds.order)+ds.bs-1)//ds.bs  # ceil(60000 / 64) = 938
-    pbar=tqdm(total=total_batches,desc=f"epoch {epoch+1}/{EPOCHS}")
+    pbar=tqdm(total=total_batches,desc=f"epoch {epoch+1}/{EPOCHS} ({training_phase})")
     epoch_loss=0.0       # sum of losses this epoch (for running mean)
     epoch_loss_sq=0.0    # sum of squared losses (for running std)
     epoch_steps=0        # number of batches processed this epoch
 
     while ds.has_next():
         i+=1
-        # 1. get batch, reshape to (batch,1,28,28) for torchvision, augment, flatten back
+        # 1. train clean for 3 epochs, then progressively strengthen augmentation
         X,Y_actual=ds.next()
-        X=augment(X.reshape(-1,1,28,28)).reshape(-1,784)
-        X=X.clamp(0,1)   # ensure pixels stay in [0,1] after noise/augmentation
+        if augment is not None:
+            X=augment(X.reshape(-1,1,28,28)).reshape(-1,784)
+            X=X.clamp(0,1)   # ensure pixels stay in [0,1] after noise/augmentation
 
         # 2. forward → loss → backward → update
         Y_pred=forward(X)
